@@ -1,0 +1,18 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/* 让 date 输入框在移动端有足够高度，且去掉浏览器默认外观 */
+input[type='date'] {
+  -webkit-appearance: none;
+  appearance: none;
+}
+
+/* 隐藏滚动条但保留滚动（卡片横向滚动时） */
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}

@@ -1,0 +1,99 @@
+# =============================================================
+#  HowMuch —— 一键启动编排
+#  用法（拉取已发布镜像）：cp .env.example .env  →  改密码  →  docker compose up -d
+#  用法（本地源码构建）：docker compose up -d --build
+# =============================================================
+#
+# 注意：这里刻意没有写 version: '3.8'。
+# Compose V2 已废弃该字段，写了只会在每次启动时打印一行警告。
+
+# 数据卷固定为 howmuch_data（由下方 volumes 段的 name: 显式指定，备份/恢复脚本依赖此名）
+name: howmuch
+
+services:
+  howmuch:
+    # 默认从 GHCR 拉取已发布镜像（ghcr.io/wuzhaokan/howmuch）。
+    # 想用别的镜像，在本机设置环境变量 IMAGE 覆盖（如 IMAGE=ghcr.io/你的名/howmuch:latest）。
+    # 想用本地源码构建，加 --build 即可（见上方用法）。
+    image: ${IMAGE:-ghcr.io/wuzhaokan/howmuch:latest}
+    build:
+      context: .
+      args:
+        # PocketBase 版本，升级后端只需改这里再 docker compose up -d --build
+        PB_VERSION: "0.39.10"
+    container_name: howmuch
+    restart: unless-stopped
+
+    ports:
+      # 宿主机 9001 → 容器 8090
+      # 默认绑定 127.0.0.1，意味着只有本机能访问，局域网内其它设备访问不到。
+      # 想让家里其它手机/电脑也能用，把下面一行改成 "9001:8090"（去掉前面的 127.0.0.1）。
+      # 安全提醒：在没有反向代理 + HTTPS 之前，不要把这个端口开到公网。
+      # 端口直接写死在 compose 里（不再走 .env），改端口就改这一行。
+      - "127.0.0.1:9001:8090"
+
+    volumes:
+      # ------------------------------------------------------------------
+      # 用「具名卷」而不是 ./pb_data 目录挂载，这是一个有意的、重要的决定：
+      #
+      #  SQLite 对宿主文件系统的锁机制较敏感，宿主（尤其是网络 / 同步类）
+      #  文件系统上的锁可能和容器内写入冲突，轻则报 "database is locked"，
+      #  重则损坏数据库文件。
+      #
+      # 具名卷存在 Docker 自己管理的 Linux 文件系统里，最为可靠。
+      # 备份方法见 README 的「数据备份与恢复」，一条命令就能导出成 tar 包。
+      # ------------------------------------------------------------------
+      - howmuch_data:/pb/pb_data
+
+    environment:
+      # 时区等配置已直接写死在 compose 里，这里只放敏感凭证。
+      TZ: "Asia/Shanghai"
+      # 首次启动自动创建超级管理员，省去手动去 /_/ 注册。
+      # 邮箱与密码是仅有的两项敏感信息，保留在 .env 中（不会被提交到仓库）。
+      PB_ADMIN_EMAIL: ${PB_ADMIN_EMAIL:?请先执行 cp .env.example .env 并设置 PB_ADMIN_EMAIL}
+      PB_ADMIN_PASSWORD: ${PB_ADMIN_PASSWORD:?请在 .env 中设置 PB_ADMIN_PASSWORD（至少 10 位）}
+
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1:8090/api/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  # ---------------------------------------------------------------------------
+  # 开发热更新服务（可选）：启动 Vite 开发服务器，改 frontend/src 里的文件
+  # 浏览器实时刷新（HMR）。平时用不到，开发阶段才开：
+  #
+  #     docker compose --profile dev up
+  #
+  # 访问 http://127.0.0.1:5173 。它把 /api、/_/ 代理到 howmuch 容器（8090），
+  # 所以前端用同源 new PocketBase('/') 就能直连后端，无需额外配置。
+  # node_modules 放在具名卷里，避免宿主目录挂载的锁问题。
+  # ---------------------------------------------------------------------------
+  frontend:
+    profiles: ["dev"]
+    image: node:22-alpine
+    container_name: howmuch-frontend-dev
+    working_dir: /app
+    command: ["sh", "-c", "npm install && npm run dev -- --host 0.0.0.0 --port 5173"]
+    volumes:
+      - ./frontend:/app
+      - frontend_node_modules:/app/node_modules
+    environment:
+      VITE_PROXY_TARGET: http://howmuch:8090
+    depends_on:
+      howmuch:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:5173:5173"
+
+volumes:
+  howmuch_data:
+    name: howmuch_data
+  frontend_node_modules:

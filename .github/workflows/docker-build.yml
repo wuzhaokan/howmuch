@@ -1,0 +1,73 @@
+# =============================================================================
+#  HowMuch —— 镜像自动构建并推送到 GitHub Container Registry (GHCR)
+#
+#  触发：
+#    - 推送代码到 main 分支（自动）
+#    - 在 GitHub 仓库 Actions 页面手动点击 "Run workflow"（workflow_dispatch）
+#
+#  产出镜像（公开）：
+#    ghcr.io/wuzhaokan/howmuch:latest
+#    ghcr.io/wuzhaokan/howmuch:sha-<提交哈希>
+#
+#  认证：默认使用 GitHub 自动提供的 GITHUB_TOKEN，无需任何额外 Secret。
+#        若你的组织禁用了 GITHUB_TOKEN 的 packages 写权限，再准备一个带
+#        write:packages 的 Personal Access Token，存为仓库 Secret 名 GHCR_PAT，
+#        并把下方 "Log in to GHCR" 步骤的 password 改为 ${{ secrets.GHCR_PAT }}。
+# =============================================================================
+
+name: Build and Push (GHCR)
+
+on:
+  push:
+    branches: ["main"]
+  workflow_dispatch:
+
+# 权限：推送镜像到 GHCR 必须显式声明 packages: write；GHA 构建缓存(type=gha)
+# 需要 actions: read。缺这两项时 GITHUB_TOKEN 默认只有读权限，push 会被拒：
+#   denied: installation not allowed to Create organization package
+permissions:
+  contents: read
+  packages: write
+  actions: read
+
+env:
+  IMAGE_NAME: howmuch
+
+jobs:
+  build-and-push:
+    runs-on: ubuntu-latest
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v4
+
+      # 多架构模拟：在 x86 机器上交叉构建 ARM64 镜像
+      - name: 设置 QEMU（多架构模拟）
+        uses: docker/setup-qemu-action@v3
+
+      - name: 设置 Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: 登录 GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: 构建并推送镜像（amd64）
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          # 当前仅构建 amd64：部署目标为 x86 Linux 服务器，无需 arm64。
+          # 若以后要支持树莓派 / Mac 原生，改回 linux/amd64,linux/arm64，
+          # 并记得给 Dockerfile 的 frontend-builder 加 FROM --platform=$BUILDPLATFORM，
+          # 避免让 QEMU 软件模拟去跑 npm 构建（慢且易失败）。
+          platforms: linux/amd64
+          push: true
+          # 镜像名用 github.repository_owner 自动取你的用户名，无需写死
+          tags: |
+            ghcr.io/${{ github.repository_owner }}/${{ env.IMAGE_NAME }}:latest
+            ghcr.io/${{ github.repository_owner }}/${{ env.IMAGE_NAME }}:sha-${{ github.sha }}
+          # 利用 GitHub Actions 缓存加速分层构建
+          cache-from: type=gha
+          cache-to: type=gha,mode=max

@@ -1,0 +1,4 @@
+# 强制脚本类文件以 LF 换行存储，避免 Windows 协作者的 CRLF 污染导致 Linux 上 bad interpreter。
+*.sh text eol=lf
+*.py text eol=lf
+docker-entrypoint.sh text eol=lf
